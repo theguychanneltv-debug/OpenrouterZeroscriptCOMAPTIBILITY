@@ -297,34 +297,36 @@
       if (!resp.ok){
         const errText = await resp.text().catch(()=> "");
         out.textContent = "⚠️ Error " + resp.status + ": " + (errText || resp.statusText);
-        busy = false; sendBtn.disabled = false; sendBtn.textContent = "Send ▸";
-        return;
-      }
-
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      out.textContent = "";
-      while (true){
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop();
-        for (const line of lines){
-          const t = line.trim();
-          if (!t.startsWith("data:")) continue;
-          const data = t.slice(5).trim();
-          if (data === "[DONE]") continue;
-          try {
-            const json = JSON.parse(data);
-            const delta = json.choices?.[0]?.delta?.content || "";
-            if (delta){ acc += delta; out.textContent = acc; scrollDown(); }
-          } catch {}
+        // IMPORTANT: do NOT early-return here. Falling through to the `finally`
+        // block guarantees data-zs-generating is cleared, otherwise ZeroScript
+        // would think the page is generating forever ("Starting Up" loop).
+        messages.pop(); // drop the user turn that failed so retry is clean
+      } else {
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        out.textContent = "";
+        while (true){
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop();
+          for (const line of lines){
+            const t = line.trim();
+            if (!t.startsWith("data:")) continue;
+            const data = t.slice(5).trim();
+            if (data === "[DONE]") continue;
+            try {
+              const json = JSON.parse(data);
+              const delta = json.choices?.[0]?.delta?.content || "";
+              if (delta){ acc += delta; out.textContent = acc; scrollDown(); }
+            } catch {}
+          }
         }
+        if (!acc) out.textContent = "(empty response)";
+        messages.push({ role: "assistant", content: acc || "" });
       }
-      if (!acc) out.textContent = "(empty response)";
-      messages.push({ role: "assistant", content: acc || "" });
     } catch (e){
       if (e.name === "AbortError") out.textContent = acc + " ⏹ (stopped)";
       else out.textContent = "⚠️ Network error: " + e.message;
